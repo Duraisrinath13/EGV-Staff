@@ -38,10 +38,14 @@ async function open_(pin) {
   db = Object.assign(fresh(), JSON.parse(new TextDecoder().decode(pt))); pinKey = k; salt = sa;
 }
 /* One change = one record. The newest edit wins when two phones differ. */
-function put(k, v) {
+function put(k, v) { putMany([[k, v]]); }
+function putMany(list) {
+  list.forEach(x => put1(x[0], x[1]));
+  st = C.shape(db.recs); save(); soon();
+}
+function put1(k, v) {
   const old = db.recs[k], t = Math.max(Date.now() + db.skew, old ? old.t + 1 : 0);
   db.recs[k] = { v, t }; db.dirty[k] = t; touch(k);
-  st = C.shape(db.recs); save(); soon();
 }
 function touch(k) {
   const p = k.split(':'); db.months[today().slice(0, 7)] = 1; // balances carry forward
@@ -123,7 +127,7 @@ document.addEventListener('visibilitychange', () => {
 addEventListener('online', sync); addEventListener('offline', paintSync);
 
 /* ---------- Screens ---------- */
-let rep = '', editing = '', tab = 'day', day = today(), mon = today().slice(0, 7);
+let fill = false, tool = 'P', undo = [], rep = '', editing = '', tab = 'day', day = today(), mon = today().slice(0, 7);
 const ICON = {
   day: 'M4 12l5 5L20 6', month: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4', pay: 'M7 4h11M7 9h11M7 4c8 0 8 9 0 9l8 7',
   report: 'M5 20V11M12 20V4M19 20v-6', staff: 'M12 11a4 4 0 100-8 4 4 0 000 8zM4 21c0-9 16-9 16 0'
@@ -132,10 +136,10 @@ const TABS = { day: 'Today', month: 'Month', pay: 'Pay', report: 'Reports', staf
 function start() { st = C.shape(db.recs); day = today(); mon = day.slice(0, 7); tab = st.staff.length ? 'day' : 'staff'; draw(); sync(); }
 function draw() {
   if (!db) return gate();
-  const y = scrollY, sc = $('.scroll'), x = sc && sc.scrollLeft;
+  const y = scrollY, sc = $('.scroll'), x = sc && sc.scrollLeft, sy = sc && sc.scrollTop;
   app.innerHTML = `<header class="top"><div class="bar"><b>EGV Staff</b><span class="right"><button class="sync" data-a="syncnow"></button><button class="gear" data-a="tab" data-t="more" ${tab === 'more' ? 'aria-current="page"' : ''}>Settings</button></span></div>
-    </header><main>${VIEW[tab]()}</main><nav class="tabs">${Object.keys(TABS).map(t => `<button data-a="tab" data-t="${t}" ${t === tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[t]}"/></svg>${TABS[t]}</button>`).join('')}</nav>`;
-  paintSync(); scrollTo(0, y); if (x && $('.scroll')) $('.scroll').scrollLeft = x;
+    </header><main>${VIEW[tab]()}</main>${fill && tab === 'month' ? tools() : ''}<nav class="tabs" ${fill && tab === 'month' ? 'hidden' : ''}>${Object.keys(TABS).map(t => `<button data-a="tab" data-t="${t}" ${t === tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${ICON[t]}"/></svg>${TABS[t]}</button>`).join('')}</nav>`;
+  paintSync(); scrollTo(0, y); if ($('.scroll')) { $('.scroll').scrollLeft = x || 0; $('.scroll').scrollTop = sy || 0; }
 }
 const monthNav = () => `<div class="nav"><button data-a="mon" data-n="-1" aria-label="Previous month">‹</button><div class="now"><b>${fMonth(mon)}</b><span>${st.close[mon] ? 'Closed' : 'Open'}</span></div><button data-a="mon" data-n="1" aria-label="Next month">›</button></div>`;
 const daySums = () => {
@@ -161,9 +165,10 @@ const VIEW = {
     }).join('')}</div>`;
   },
   month() {
+    if (fill && !st.close[mon]) return fillView(); fill = false;
     const ds = C.dates(mon), list = C.month(st, mon, today());
-    const cell = r => !r ? '<td class="x">·</td>' : r.s === 'P' ? `<td>${+r.w || 0}</td>` : r.s === 'H' ? `<td class="h">½ ${+r.w || 0}</td>` : r.s === 'W' ? '<td class="o">Off</td>' : `<td class="r">${r.s === 'L' ? 'Leave' : 'Ab'}</td>`;
-    return monthNav() + (list.length ? `<div class="scroll" tabindex="0" aria-label="Month page"><table class="grid"><thead><tr><th>Name</th>${ds.map(d => `<th><button data-a="goto" data-d="${d}" aria-label="Open ${fDay(d)}">${+d.slice(8)}</button></th>`).join('')}<th>Total</th></tr></thead><tbody>
+    const cell = r => !r ? '<td class="x">·</td>' : 'PH'.includes(r.s) && !+r.w ? '<td class="r">₹?</td>' : r.s === 'P' ? `<td>${+r.w || 0}</td>` : r.s === 'H' ? `<td class="h">½ ${+r.w || 0}</td>` : r.s === 'W' ? '<td class="o">Off</td>' : `<td class="r">${r.s === 'L' ? 'Leave' : 'Ab'}</td>`;
+    return monthNav() + (list.length ? `${st.close[mon] || mon > today().slice(0, 7) ? '' : '<div class="acts" style="margin-top:0"><button class="main" data-a="fill">Fill the whole month</button></div>'}<div class="scroll" tabindex="0" aria-label="Month page"><table class="grid"><thead><tr><th>Name</th>${ds.map(d => `<th><button data-a="goto" data-d="${d}" aria-label="Open ${fDay(d)}">${+d.slice(8)}</button></th>`).join('')}<th>Total</th></tr></thead><tbody>
       ${list.map(({ s, p }) => `<tr><th>${esc(p.name)}</th>${ds.map(d => cell((st.att[d] || {})[s.id])).join('')}<td class="t">${p.wages.toLocaleString('en-IN')}</td></tr>`).join('')}
       <tr><th class="t">Total</th>${ds.map(d => `<td class="t">${C.dayTotal(st, d) || ''}</td>`).join('')}<td class="t">${C.money(list.reduce((n, x) => n + x.p.wages, 0)).toLocaleString('en-IN')}</td></tr></tbody></table></div>
       <p class="key">Tap a date to open that day. ½ = half-day, Ab = absent, dot = not marked.</p>
@@ -207,6 +212,66 @@ const VIEW = {
         <p class="hint">The backup file is not locked. It shows names and wages to anyone who opens it.</p></div>`;
   }
 };
+
+/* ---------- Fill the whole month: the notebook page on one screen ---------- */
+const TOOLS = { P: 'Present', H: 'Half', L: 'Leave', A: 'Absent', W: 'Off', X: 'Clear', T: 'Type wages' };
+const tools = () => `<div class="tools"><div class="seg">${Object.keys(TOOLS).map(k => `<button data-a="tool" data-k="${k}" aria-pressed="${tool === k}">${TOOLS[k]}</button>`).join('')}</div>
+  <div class="acts"><button data-a="undo" ${undo.length ? '' : 'disabled'}>Undo</button><button data-a="fillall">Fill empty as Present</button><button class="main" data-a="filldone">Done</button></div></div>`;
+const cellText = a => !a ? '' : a.s === 'P' ? (+a.w || '₹?') : a.s === 'H' ? '½ ' + (+a.w || '₹?') : { L: 'Leave', A: 'Ab', W: 'Off' }[a.s];
+const cellClass = a => !a ? 'x' : 'LA'.includes(a.s) || ('PH'.includes(a.s) && !+a.w) ? 'r' : a.s === 'H' ? 'h' : a.s === 'W' ? 'o' : '';
+const wageFor = (s, k) => 'PH'.includes(k) && !s.manual ? C.money((+s.usual || 0) / (k === 'H' ? 2 : 1)) : 0;
+function fillView() {
+  const ds = C.dates(mon), list = C.month(st, mon, today()).map(x => x.s).filter(s => st.byId[s.id]), typ = tool === 'T';
+  return monthNav() + `<p class="hint" style="margin-bottom:8px">${typ ? 'Type the wage, then Enter for the next person. L, A, H and O also work.' : 'Choose a mark below, then tap the boxes. Tap a name or a date to fill its empty boxes.'}</p>
+    <div class="scroll filling"><table class="grid"><thead><tr><th>Name</th>${ds.map(d => `<th><button data-a="fillcol" data-d="${d}" aria-label="Fill empty boxes on ${fDay(d)}">${+d.slice(8)}<small>${dObj(d).toLocaleDateString('en-IN', { weekday: 'short' })}</small></button></th>`).join('')}<th>Total</th></tr></thead><tbody>
+    ${list.map(s => `<tr><th><button data-a="fillrow" data-id="${s.id}" aria-label="Fill empty boxes for ${esc(s.name)}">${esc(s.name)}</button></th>${ds.map(d => {
+      const a = (st.att[d] || {})[s.id], n = esc(s.name) + ', ' + fDay(d);
+      if (!a && !C.worksOn(s, d)) return `<td class="na"><button data-a="notyet" data-id="${s.id}" aria-label="${n}: not working here then">–</button></td>`;
+      return `<td class="${cellClass(a)}">${typ ? `<input data-c="cell" data-d="${d}" data-id="${s.id}" inputmode="decimal" enterkeyhint="next" autocomplete="off" value="${a ? cellText(a) : ''}" aria-label="${n}">` : `<button data-a="paint" data-d="${d}" data-id="${s.id}" aria-label="${n}: ${a ? STAT[a.s] : 'empty'}">${cellText(a)}</button>`}</td>`;
+    }).join('')}<td class="t" data-rt="${s.id}">${rowTotal(s.id)}</td></tr>`).join('')}</tbody>
+    <tfoot><tr><th class="t">Total</th>${ds.map(d => `<td class="t" data-ct="${d}">${C.dayTotal(st, d) || ''}</td>`).join('')}<td class="t" data-gt>${allTotal()}</td></tr></tfoot></table></div>`;
+}
+const rowTotal = id => C.rate(st, id, mon).wages.toLocaleString('en-IN');
+const allTotal = () => C.money(C.dates(mon).reduce((n, d) => n + C.dayTotal(st, d), 0)).toLocaleString('en-IN');
+/* Saves many boxes as one step, so one Undo takes them all back. */
+function mark(cells) {
+  if (locked(mon) || !cells.length) return false;
+  undo.push(cells.map(([d, id]) => [d, id, (st.att[d] || {})[id] || null])); if (undo.length > 50) undo.shift();
+  putMany(cells.map(([d, id, v]) => [`att:${d}:${id}`, v])); return true;
+}
+const early = (d, k) => d > today() && 'PHA'.includes(k);
+function fillEmpty(ds, staff) {
+  if (tool === 'T') return toast('Choose Present, Leave or another mark first');
+  const clear = tool === 'X', cells = [];
+  ds.forEach(d => staff.forEach(s => { const a = (st.att[d] || {})[s.id]; if (clear ? a : !a && C.worksOn(s, d) && !early(d, tool)) cells.push([d, s.id, clear ? null : { s: tool, w: wageFor(s, tool) }]); }));
+  if (!cells.length) return toast(clear ? 'Nothing to clear' : 'No empty boxes to fill');
+  if (clear && !confirm(`Clear ${plural(cells.length, 'day')}?`)) return;
+  mark(cells); draw(); toast(clear ? 'Cleared' : `Filled ${cells.length} as ${STAT[tool]}`);
+}
+/* 400 = present on that wage, H = half-day, H 200 = half-day on 200, L, A, O, P, blank = clear */
+function readCell(t, s) {
+  t = t.trim().toUpperCase().replace(/[₹,\s]/g, '').replace('½', 'H'); if (!t) return null;
+  const word = { L: 'L', LEAVE: 'L', A: 'A', AB: 'A', ABSENT: 'A', O: 'W', OFF: 'W', W: 'W', P: 'P', H: 'H' }[t.replace('?', '')];
+  if (word) return { s: word, w: wageFor(s, word) };
+  const m = /^(H?)(\d+(?:\.\d+)?)$/.exec(t); return m && +m[2] > 0 ? { s: m[1] || 'P', w: C.money(m[2]) } : undefined;
+}
+function typed(t) {
+  const d = t.dataset.d, id = t.dataset.id, old = (st.att[d] || {})[id] || null, v = readCell(t.value, st.byId[id]);
+  if (t.value === cellText(old)) return;
+  if (v === undefined || (v && early(d, v.s))) { t.value = cellText(old); return toast(v ? 'This day has not come yet' : 'Type an amount, or L, A, H or O'); }
+  if (!mark([[d, id, v]])) return;
+  t.value = cellText(v); t.parentNode.className = cellClass(v); const q = x => $('.filling ' + x);
+  q(`[data-rt="${id}"]`).textContent = rowTotal(id); q(`[data-ct="${d}"]`).textContent = C.dayTotal(st, d) || ''; q('[data-gt]').textContent = allTotal(); $('[data-a=undo]').disabled = false;
+}
+document.addEventListener('focusin', e => { if (e.target.dataset.c === 'cell') e.target.select(); });
+document.addEventListener('keydown', e => {
+  const t = e.target; if (t.dataset.c !== 'cell') return;
+  const all = [...document.querySelectorAll('[data-c=cell]')], col = d => all.filter(x => x.dataset.d === d), k = e.key; let n;
+  const c = col(t.dataset.d), i = c.indexOf(t), side = q => all.find(x => x.dataset.d === C.addDay(t.dataset.d, q) && x.dataset.id === t.dataset.id);
+  if (k === 'Enter' || k === 'ArrowDown') n = c[i + 1] || (k === 'Enter' && col(C.addDay(t.dataset.d, 1))[0]);
+  else if (k === 'ArrowUp') n = c[i - 1]; else if (k === 'ArrowLeft') n = side(-1); else if (k === 'ArrowRight') n = side(1); else return;
+  e.preventDefault(); if (n) { n.focus(); n.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } else t.blur();
+});
 
 /* ---------- Reports ---------- */
 const MARKS = [['P', 'Present', 'P'], ['H', 'Half-day', '½'], ['L', 'Leave', 'L'], ['A', 'Absent', 'A'], ['W', 'Week-off', 'O']];
@@ -261,14 +326,14 @@ function print_(list) {
   print();
 }
 function staffBox(id) {
-  const s = id ? st.byId[id] : { name: '', usual: '', allow: 0, joined: today(), left: '' };
+  const s = id ? st.byId[id] : { name: '', usual: '', allow: 0, joined: Object.keys(st.att).length ? today() : today().slice(0, 7) + '-01', left: '' };
   const used = id && Object.keys(db.recs).some(k => db.recs[k].v && (k.startsWith('att:') && k.endsWith(':' + id) || k.startsWith('adj:') && db.recs[k].v.staff === id));
   show(`<form data-f="staff" data-id="${id || ''}"><h2>${id ? 'Edit staff' : 'Add staff'}</h2>
     <label>Name<input name="name" required maxlength="40" value="${esc(s.name)}"></label>
     <label>Wage<select name="manual"><option value="">Fixed daily wage</option><option value="1" ${s.manual ? 'selected' : ''}>Type it each day</option></select></label>
     <div class="two"><label>Daily wage ₹<input name="usual" type="number" inputmode="numeric" min="0" step="any" required value="${esc(s.usual)}"><small>Typing it each day? Put 0 here</small></label><label>Paid leaves a month<input name="allow" type="number" inputmode="numeric" min="0" max="31" step="1" required value="${+s.allow || 0}"></label></div>
     ${id ? '<p class="hint">A new daily wage applies to days marked from now on. Days already marked keep their old wage.</p>' : ''}
-    <div class="two"><label>Joined on<input name="joined" type="date" required value="${esc(s.joined)}"></label><label>Left on<input name="left" type="date" value="${esc(s.left || '')}"><small>Leave empty if still working</small></label></div>
+    <div class="two"><label>Joined on<input name="joined" type="date" required value="${esc(s.joined)}"><small>Attendance can be marked from this date</small></label><label>Left on<input name="left" type="date" value="${esc(s.left || '')}"><small>Leave empty if still working</small></label></div>
     <div class="err" role="alert"></div>
     <div class="acts" style="margin:0"><button class="main">Save</button><button type="button" data-a="shut">Cancel</button>${id && !used ? '<button type="button" class="danger" data-a="delstaff">Delete</button>' : ''}</div></form>`);
 }
@@ -368,20 +433,32 @@ function sampleData() {
 /* ---------- Taps ---------- */
 const locked = m => { if (st.close[m]) { toast(fMonth(m) + ' is closed. Reopen it from Pay first.'); return true; } };
 const ACT = {
+  fill: () => { fill = true; undo = []; draw(); scrollTo(0, 0); }, filldone: () => { fill = false; draw(); toast('Saved'); },
+  tool: b => { tool = b.dataset.k; draw(); },
+  paint: b => {
+    const { d, id } = b.dataset, a = (st.att[d] || {})[id];
+    if (early(d, tool)) return toast('This day has not come yet');
+    if (tool === 'X' ? !a : a && a.s === tool) return;
+    mark([[d, id, tool === 'X' ? null : { s: tool, w: wageFor(st.byId[id], tool) }]]); draw();
+  },
+  fillrow: b => fillEmpty(C.dates(mon), [st.byId[b.dataset.id]]), fillcol: b => fillEmpty([b.dataset.d], st.staff),
+  fillall: () => { const t = tool; tool = 'P'; fillEmpty(C.dates(mon), st.staff); tool = t; draw(); },
+  undo: () => { const u = undo.pop(); if (u && !locked(mon)) { putMany(u.map(([d, id, v]) => [`att:${d}:${id}`, v])); draw(); } },
+  notyet: b => { const s = st.byId[b.dataset.id]; toast(`${s.name} joined on ${fDay(s.joined)}` + (s.left ? ` and left on ${fDay(s.left)}` : '') + '. You can change this in Staff.'); },
   wage: b => { editing = b.closest('[data-id]').dataset.id; draw(); const i = $('[data-c=wage]'); i.focus(); i.select(); },
   payall: () => payBox(), payone: b => payBox(b.closest('[data-id]').dataset.id),
   rep: b => { rep = b.dataset.id; draw(); scrollTo(0, 0); }, viewrep: b => { rep = b.closest('[data-id]').dataset.id; dlg.close(); tab = 'report'; draw(); scrollTo(0, 0); },
   printrep: () => printReports([rep]), printreps: () => printReports(C.month(st, mon, today()).map(x => x.s.id).filter(i => st.byId[i])),
-  tab: b => { editing = ''; tab = b.dataset.t; draw(); scrollTo(0, 0); },
+  tab: b => { editing = ''; fill = false; tab = b.dataset.t; draw(); scrollTo(0, 0); },
   day: b => { editing = ''; day = C.addDay(day, +b.dataset.n); draw(); },
-  mon: b => { mon = C.addMonth(mon, +b.dataset.n); draw(); },
+  mon: b => { undo = []; mon = C.addMonth(mon, +b.dataset.n); draw(); },
   goto: b => { day = b.dataset.d; tab = 'day'; draw(); scrollTo(0, 0); },
   mark: b => {
     if (locked(day.slice(0, 7))) return;
     editing = ''; const id = b.closest('[data-id]').dataset.id, s = st.byId[id], k = b.dataset.s, old = (st.att[day] || {})[id];
     put(`att:${day}:${id}`, old && old.s === k ? null : { s: k, w: s.manual ? 0 : k === 'P' ? +s.usual || 0 : k === 'H' ? C.money((+s.usual || 0) / 2) : 0 }); draw();
   },
-  allp: () => { if (locked(day.slice(0, 7))) return; st.staff.filter(s => C.worksOn(s, day) && !(st.att[day] || {})[s.id]).forEach(s => put(`att:${day}:${s.id}`, { s: 'P', w: s.manual ? 0 : +s.usual || 0 })); draw(); toast(st.staff.some(s => s.manual && C.worksOn(s, day)) ? 'Now enter the wages and change anyone who is away' : 'Now change anyone who is away'); },
+  allp: () => { if (locked(day.slice(0, 7))) return; putMany(st.staff.filter(s => C.worksOn(s, day) && !(st.att[day] || {})[s.id]).map(s => [`att:${day}:${s.id}`, { s: 'P', w: wageFor(s, 'P') }])); draw(); toast(st.staff.some(s => s.manual && C.worksOn(s, day)) ? 'Now enter the wages and change anyone who is away' : 'Now change anyone who is away'); },
   slip: b => slipBox(b.dataset.id), edit: b => staffBox(b.dataset.id), bonus: () => bonusBox(), shut: () => dlg.close(),
   deladj: b => { if (locked(mon)) return; const a = st.adj.find(x => x.id === b.dataset.k); if (!a || !confirm(`Remove this ${a.type === 'bonus' ? 'bonus' : 'payment'} of ${rs(a.amt)}?`)) return; db.months[mon] = 1; put('adj:' + a.id, null); slipBox(a.staff); draw(); },
   delstaff: b => { const id = b.closest('[data-id]').dataset.id; if (!confirm('Delete this person?')) return; put('staff:' + id, null); dlg.close(); draw(); },
@@ -410,6 +487,7 @@ document.addEventListener('click', e => { const b = e.target.closest('[data-a]')
 document.addEventListener('input', e => { if (e.target.dataset.i === 'bon') bonusCalc(e.target.form); if (e.target.dataset.i === 'pay') $('#ptot').textContent = rs(C.money([...e.target.form.querySelectorAll('[data-p]')].reduce((n, x) => n + (+x.value || 0), 0))); });
 document.addEventListener('change', e => {
   const t = e.target, c = t.dataset.c;
+  if (c === 'cell') typed(t);
   if (c === 'rep') { rep = t.value; draw(); }
   if (c === 'pick' && t.value) { day = t.value; draw(); }
   if (c === 'bon') bonusCalc(t.form);

@@ -1,5 +1,5 @@
 // Lets the app open without internet. Change VERSION after every update.
-const VERSION = 'egvstaff-v6';
+const VERSION = 'egvstaff-v7';
 const FILES = ['./', 'index.html', 'style.css', 'calc.js', 'app.js', 'exceljs.min.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES))); self.skipWaiting(); });
 // Only our own old caches are removed: the label app shares this web address.
